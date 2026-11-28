@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f6f8" />
+    <meta
+      name="description"
+      content="See how your EduAgent XP and level compare to other students."
+    />
+    <title>Leaderboard · EduAgent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/duotone/style.css"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="leaderboard-page">
+    <a class="skip-link" href="#mainContent">Skip to content</a>
+    <header class="topbar" aria-label="EduAgent" data-page-motion>
+      <span class="brand" aria-label="EduAgent"
+        ><span class="brand-mark"
+          ><i class="ph-duotone ph-book-open-text"></i></span
+        ><span class="brand-copy"
+          ><span class="brand-name">EduAgent</span
+          ><small>Learning atelier</small></span
+        ></span
+      >
+      <div class="system-status">
+        <span class="status-dot"></span><span>AI ready</span>
+      </div>
+    </header>
+
+    <div id="pageNav" class="page-nav-mount"></div>
+
+    <main id="mainContent" class="app-shell page-shell">
+      <section class="workflow-shell" aria-labelledby="leaderboardTitle">
+        <div class="workflow-intro" data-page-motion>
+          <div>
+            <span class="section-kicker">Leaderboard</span>
+            <h1 id="leaderboardTitle">See where you rank.</h1>
+          </div>
+          <p>Ranked by total XP. Set a display name on your profile so others can tell it's you.</p>
+        </div>
+
+        <div id="leaderboardLoading" class="page-loading">
+          <span class="spinner-dark"></span>
+          <p>Loading leaderboard…</p>
+        </div>
+
+        <div id="leaderboardContent" class="workspace-content hidden">
+          <section class="workspace-card" aria-labelledby="leaderboardCardTitle">
+            <div class="card-heading">
+              <div class="heading-icon"><i class="ph-duotone ph-trophy"></i></div>
+              <div>
+                <span class="step-label">Rankings</span>
+                <h2 id="leaderboardCardTitle">Top students by XP</h2>
+                <p>Your own row is highlighted so you can spot it quickly.</p>
+              </div>
+            </div>
+            <ol id="leaderboardList" class="leaderboard-list"></ol>
+          </section>
+        </div>
+
+        <div id="leaderboardEmpty" class="empty-state compact hidden">
+          <span class="empty-icon"><i class="ph-duotone ph-trophy"></i></span>
+          <h3>No scores yet.</h3>
+          <p>Complete a challenge to put your name on the board.</p>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <span class="brand footer-brand"
+        ><span class="brand-mark"
+          ><i class="ph-duotone ph-book-open-text"></i></span
+        ><span class="brand-name">EduAgent</span></span
+      >
+      <p>Real code. Clear understanding.</p>
+      <a href="#mainContent" class="back-top" aria-label="Back to top"
+        ><i class="ph ph-arrow-up"></i
+      ></a>
+    </footer>
+    <script type="module" src="/static/js/pages/leaderboard.js"></script>
+  </body>
+</html>

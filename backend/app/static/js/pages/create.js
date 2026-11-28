@@ -1,7 +1,9 @@
 import { createChallenge } from "../api/challenges.js";
 import { validateRepoUrl } from "../domain/challenge.js";
+import { getStudentId } from "../domain/student.js";
 import { startWorkflow, stepUrl } from "../state/workflow-store.js";
 import { byId, initPageMotion, setButtonLoading, setLog } from "../ui/common.js";
+import { renderNav } from "../ui/nav.js";
 
 function formPayload() {
   const filePath = byId("filePath").value.trim();
@@ -10,7 +12,8 @@ function formPayload() {
     ref: byId("ref").value.trim() || "main",
     language: byId("language").value,
     task_type: byId("taskType").value,
-    file_paths: filePath ? [filePath] : []
+    file_paths: filePath ? [filePath] : [],
+    student_id: getStudentId()
   };
 }
 
@@ -39,6 +42,7 @@ async function handleCreate() {
 
 function init() {
   initPageMotion();
+  renderNav();
   byId("challengeForm").addEventListener("submit", (event) => {
     event.preventDefault();
     handleCreate();

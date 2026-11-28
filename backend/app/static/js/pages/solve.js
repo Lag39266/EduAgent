@@ -4,6 +4,7 @@ import {
   cloneFiles,
   countLines,
 } from "../domain/challenge.js";
+import { getStudentId } from "../domain/student.js";
 import {
   cacheChallenge,
   getWorkflowState,
@@ -13,6 +14,7 @@ import {
   stepUrl,
 } from "../state/workflow-store.js";
 import { renderChallengeSummary } from "../ui/challenge-view.js";
+import { hintFor, missingLineCountFor, renderCodeView } from "../ui/code-view.js";
 import {
   byId,
   copyText,
@@ -26,6 +28,7 @@ import {
   animateFeedback,
   scrollToElement,
 } from "../ui/motion.js";
+import { renderNav } from "../ui/nav.js";
 
 let challenge = null;
 let files = {};
@@ -38,8 +41,13 @@ function showWorkspaceError(message) {
 function switchFile(path, shouldScroll = false) {
   if (!Object.prototype.hasOwnProperty.call(files, path)) return;
   byId("fileSelect").value = path;
-  byId("codeViewer").value = files[path];
-  byId("sourceLineCount").textContent = `${countLines(files[path])} lines`;
+  // Draw the code with markers hidden and the important part highlighted
+  // (see ui/code-view.js), instead of dumping the raw text in a textarea.
+  const lineCount = renderCodeView(byId("codeViewer"), files[path], {
+    missingLineCount: missingLineCountFor(challenge, path),
+    hint: hintFor(challenge, path),
+  });
+  byId("sourceLineCount").textContent = `${lineCount} lines`;
   if (shouldScroll) animateFeedback(byId("codeViewer"));
   if (shouldScroll) {
     scrollToElement(byId("filesArea"), { block: "center" });
@@ -127,11 +135,18 @@ async function handleSubmit() {
     return;
   }
 
+  payload.student_id = getStudentId();
+
   setButtonLoading(byId("btnSubmit"), true, "Reviewing answer");
   setLog(byId("submitLog"), "Evaluating your answer in context…");
   try {
     const response = await submitChallenge(challenge.session_id, payload);
-    saveEvaluation(challenge.session_id, response.evaluation);
+    saveEvaluation(
+      challenge.session_id,
+      response.evaluation,
+      response.progress,
+      response.new_badges,
+    );
     setLog(
       byId("submitLog"),
       "Review complete. Opening your feedback…",
@@ -169,6 +184,7 @@ function bindEvents() {
 
 function init() {
   initPageMotion();
+  renderNav();
   bindEvents();
   loadWorkspace();
 }

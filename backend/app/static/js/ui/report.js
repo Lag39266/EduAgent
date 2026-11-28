@@ -23,6 +23,8 @@ export function renderReport(
   container,
   evaluation,
   fallbackTaskType = "unknown",
+  progress = null,
+  newBadges = [],
 ) {
   clearElement(container);
   const taskType = evaluation.task_type || fallbackTaskType;
@@ -118,7 +120,66 @@ export function renderReport(
   });
   suggestionsCard.append(suggestionsTitle, list);
 
-  summary.append(scoreCard, feedbackCard, suggestionsCard);
+  const revealTargets = [scoreCard, feedbackCard, suggestionsCard];
+
+  if (progress) {
+    const progressCard = buildProgressCard(progress, newBadges);
+    summary.append(scoreCard, feedbackCard, suggestionsCard, progressCard);
+    revealTargets.push(progressCard);
+  } else {
+    summary.append(scoreCard, feedbackCard, suggestionsCard);
+  }
+
   container.appendChild(summary);
-  revealElements([scoreCard, feedbackCard, suggestionsCard], { stagger: 0.09 });
+  revealElements(revealTargets, { stagger: 0.09 });
+}
+
+function buildProgressCard(progress, newBadges) {
+  const progressCard = document.createElement("div");
+  progressCard.className = "progress-card";
+
+  const progressTitle = document.createElement("h3");
+  progressTitle.append(
+    makeIcon("trophy"),
+    document.createTextNode("Your progress"),
+  );
+
+  const pills = document.createElement("div");
+  pills.className = "report-meta";
+  [
+    `Level ${progress.level}`,
+    `${progress.total_xp} XP total`,
+    `Streak: ${progress.current_streak} day${progress.current_streak === 1 ? "" : "s"}`,
+    `Longest streak: ${progress.longest_streak}`,
+  ].forEach((text) => {
+    const pill = document.createElement("span");
+    pill.className = "pill";
+    pill.textContent = text;
+    pills.appendChild(pill);
+  });
+
+  progressCard.append(progressTitle, pills);
+
+  if (Array.isArray(newBadges) && newBadges.length > 0) {
+    const badgesTitle = document.createElement("p");
+    badgesTitle.className = "score-note";
+    badgesTitle.textContent = "New badge" + (newBadges.length === 1 ? "" : "s") + " unlocked:";
+
+    const badgeList = document.createElement("ul");
+    badgeList.className = "suggestion-list";
+    newBadges.forEach((badge, index) => {
+      const item = document.createElement("li");
+      const number = document.createElement("span");
+      number.className = "suggestion-number";
+      number.textContent = String(index + 1).padStart(2, "0");
+      const copy = document.createElement("span");
+      copy.textContent = `${badge.name} — ${badge.description}`;
+      item.append(number, copy);
+      badgeList.appendChild(item);
+    });
+
+    progressCard.append(badgesTitle, badgeList);
+  }
+
+  return progressCard;
 }

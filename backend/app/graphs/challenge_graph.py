@@ -12,7 +12,7 @@ from langgraph.graph import StateGraph, END
 from app.core.llm import build_chat_model
 from app.core.mcp import GitHubMCP
 from app.graphs.state import ChallengeState
-from app.graphs.prompts import ChallengeArtifact, ExplainArtifact
+from app.graphs.prompts import BlankFillArtifact, ChallengeArtifact, ExplainArtifact
 
 
 def _parse_github_url(repo_url: str) -> tuple[str, str]:
@@ -86,13 +86,165 @@ def _language_extensions(language: str) -> List[str]:
     }.get(language.lower(), [".py"])
 
 
-def _pick_paths_from_tree(tree: Any, language: str, max_files: int = 1) -> List[str]:
-    """
-    tree 返回结构随 MCP 实现而异，这里做尽量稳健的抽取。
-    """
-    exts = _language_extensions(language)
+# =====================================================================
+# Code inside markdown lessons
+#
+# Many learning repos (e.g. 30-Days-Of-Python, the in28minutes Java course)
+# keep most of their code INSIDE markdown lessons, in ``` fenced blocks,
+# rather than in .py/.java files. These helpers let a challenge be built
+# from one of those code examples when that's where the code lives.
+# =====================================================================
 
-    # 常见：{"tree": [{"path":"...","type":"blob"}, ...]}
+MARKDOWN_EXTENSIONS = [".md", ".markdown"]
+
+# The words a markdown fence can use for each language, e.g. ```py or ```python.
+_FENCE_TAGS: Dict[str, List[str]] = {
+    "python": ["python", "py", "python3"],
+    "javascript": ["javascript", "js", "jsx", "node"],
+    "java": ["java"],
+    "go": ["go", "golang"],
+    "cpp": ["cpp", "c++", "cc"],
+}
+
+# Matches one fenced block: the opening ``` (or ~~~) plus its language word,
+# the code, and a closing fence of the same kind.
+_FENCED_BLOCK = re.compile(
+    r"^[ \t]*(`{3,}|~{3,})[ \t]*([^\s`]*)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
+
+# A code example must have at least this many non-blank lines to be worth a
+# challenge, and at most this many lines so it stays one bite-sized exercise.
+_MIN_EXAMPLE_LINES = 3
+_MAX_EXAMPLE_LINES = 40
+
+# How many files to try, in order, before giving up (e.g. if the first
+# markdown file picked turns out to have no code examples in it).
+_MAX_FILE_ATTEMPTS = 6
+
+
+def _ref_argument(state: ChallengeState, key: str) -> Dict[str, str]:
+    """The branch to send to GitHub, as {key: branch}.
+
+    If no branch was given (an empty "ref"), this returns {} so the branch is
+    left out of the request entirely - GitHub then uses the repo's own
+    default branch, whatever it's called ("main", "master", ...).
+    """
+    ref = str(state.get("ref") or "").strip()
+    if ref:
+        return {key: ref}
+    else:
+        return {}
+
+
+def _is_markdown_path(path: str) -> bool:
+    lowered = path.lower()
+    for ext in MARKDOWN_EXTENSIONS:
+        if lowered.endswith(ext):
+            return True
+    return False
+
+
+def _clean_shell_transcript(lines: List[str]) -> tuple[List[str], bool]:
+    """Turn an interactive-shell transcript into plain code.
+
+    Lessons often show code typed into a shell, like:
+        >>> x = 5          (Python)      jshell> int x = 5;   (Java)
+        >>> x * 2                        $1 ==> 5
+        10
+    The prompt lines are kept (minus the prompt) and the output lines are
+    dropped. Returns (lines, was_a_transcript).
+    """
+    has_prompt = False
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped.startswith(">>>") or stripped.startswith("jshell>"):
+            has_prompt = True
+            break
+    if not has_prompt:
+        return lines, False
+
+    cleaned: List[str] = []
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped.startswith(">>>"):
+            cleaned.append(stripped[3:].removeprefix(" "))
+        elif stripped.startswith("jshell>"):
+            cleaned.append(stripped[len("jshell>"):].removeprefix(" "))
+        elif stripped.startswith("...>"):
+            cleaned.append(stripped[4:].removeprefix(" "))
+        elif stripped.startswith("..."):
+            cleaned.append(stripped[3:].removeprefix(" "))
+        # Anything else is the shell's output - not code, so it's skipped.
+    return cleaned, True
+
+
+def _extract_code_blocks(markdown: str, language: str) -> List[str]:
+    """Return the usable code examples for `language` in a markdown file.
+
+    Plain code examples come first; cleaned-up shell transcripts come after
+    them, so they're only used when a lesson has nothing better.
+    """
+    tags = _FENCE_TAGS.get(language.lower(), [language.lower()])
+    plain_examples: List[str] = []
+    transcript_examples: List[str] = []
+
+    text = markdown.replace("\r\n", "\n")
+    for match in _FENCED_BLOCK.finditer(text):
+        tag = match.group(2).strip().lower()
+        if tag not in tags:
+            continue
+
+        lines, was_transcript = _clean_shell_transcript(match.group(3).split("\n"))
+
+        # Trim blank lines from the start and end.
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+
+        non_blank_count = len([line for line in lines if line.strip()])
+        if non_blank_count < _MIN_EXAMPLE_LINES:
+            continue
+        if len(lines) > _MAX_EXAMPLE_LINES:
+            continue
+
+        code = "\n".join(lines) + "\n"
+        if was_transcript:
+            transcript_examples.append(code)
+        else:
+            plain_examples.append(code)
+
+    return plain_examples + transcript_examples
+
+
+def _pick_code_block_index(blocks: List[str], pick_index: int | None) -> int:
+    """Daily challenge: rotate through a file's examples day by day.
+    Normal challenge: just use the first (best) example."""
+    if pick_index is None:
+        return 0
+    return pick_index % len(blocks)
+
+
+def _pick_paths_from_tree(
+    tree: Any,
+    language: str,
+    max_files: int = 1,
+    extensions: List[str] | None = None,
+) -> List[str]:
+    """
+    Pull file paths out of a get_repository_tree result. The shape of that
+    result varies between MCP versions, so this is deliberately forgiving.
+
+    By default it returns code files for `language`; pass `extensions`
+    (e.g. MARKDOWN_EXTENSIONS) to look for other kinds of file instead.
+    """
+    if extensions is None:
+        exts = _language_extensions(language)
+    else:
+        exts = extensions
+
+    # Usual shape: {"tree": [{"path": "...", "type": "blob"}, ...]}
     candidates: List[str] = []
     if isinstance(tree, dict):
         items = tree.get("tree") or tree.get("items") or tree.get("data") or []
@@ -106,13 +258,13 @@ def _pick_paths_from_tree(tree: Any, language: str, max_files: int = 1) -> List[
                     continue
                 if t and str(t).lower() not in ("blob", "file"):
                     continue
-                if any(p.endswith(ext) for ext in exts):
-                    # 简单避开虚拟环境/依赖目录
+                if any(p.lower().endswith(ext) for ext in exts):
+                    # Skip virtual environments / dependency / build folders.
                     if re.search(r"(^|/)(venv|node_modules|dist|build|\.git)/", p):
                         continue
                     candidates.append(p)
 
-    # 兜底：如果没有 tree，返回空
+    # No usable tree -> no candidates.
     return candidates[:]
 
 
@@ -163,10 +315,16 @@ async def _pick_paths_from_directory_listing(
     max_files: int = 1,
     max_directories: int = 24,
     max_depth: int = 4,
+    extra_exts: List[str] | None = None,
 ) -> List[str]:
-    """Breadth-first fallback for MCP servers without get_repository_tree."""
+    """Breadth-first fallback for MCP servers without get_repository_tree.
+
+    extra_exts adds more file types to look for, e.g. MARKDOWN_EXTENSIONS.
+    """
     tool = github.tool("get_file_contents")
-    exts = _language_extensions(state.get("language", "python"))
+    exts = list(_language_extensions(state.get("language", "python")))
+    if extra_exts:
+        exts = exts + list(extra_exts)
     queue: List[tuple[str, int]] = [("/", 0)]
     candidates: List[str] = []
     scanned = 0
@@ -179,7 +337,7 @@ async def _pick_paths_from_directory_listing(
                 "owner": state["owner"],
                 "repo": state["repo"],
                 "path": directory,
-                "ref": state.get("ref", "main"),
+                **_ref_argument(state, "ref"),
                 "fields": ["type", "name", "path", "size"],
             }
         )
@@ -277,14 +435,99 @@ def _payload_shape(res: Any) -> str:
     return type(res).__name__
 
 
+def _choose_daily_candidate(candidates: List[str], state: ChallengeState) -> List[str]:
+    """Daily Challenge only: put the candidates in "today's" order.
+
+    If state has no pick_index (a normal Create-page challenge), the
+    candidates are returned unchanged, so normal behaviour is untouched.
+
+    Otherwise:
+      1. Keep only paths matching candidate_filter (e.g. day folders), if
+         any match. If none match, fall back to all candidates.
+      2. Sort the paths, so the order is the same no matter what order
+         GitHub returned them in.
+      3. Start the list at position pick_index (wrapping around with %),
+         and put the rest after it in order. The first one is today's
+         file; the rest are backups if today's file has no usable code.
+         pick_index goes up by 1 every day, so this walks through the
+         files one per day and loops back to the start when it runs out.
+    """
+    pick_index = state.get("pick_index")
+    if pick_index is None:
+        return candidates
+
+    allowed = candidates
+    candidate_filter = state.get("candidate_filter")
+    if candidate_filter:
+        matching = [path for path in candidates if re.search(candidate_filter, path)]
+        if matching:
+            allowed = matching
+
+    if not allowed:
+        return []
+
+    sorted_paths = sorted(allowed)
+    start = pick_index % len(sorted_paths)
+    return sorted_paths[start:] + sorted_paths[:start]
+
+
+def _readme_first(markdown_paths: List[str]) -> List[str]:
+    """README files usually hold a repo's main examples, so try them first
+    (shallowest README first), then the other markdown files."""
+
+    def sort_key(path: str) -> tuple[int, int, str]:
+        file_name = path.lower().rsplit("/", 1)[-1]
+        if file_name.startswith("readme"):
+            is_readme = 0
+        else:
+            is_readme = 1
+        return (is_readme, path.count("/"), path)
+
+    return sorted(markdown_paths, key=sort_key)
+
+
+def _order_candidates(
+    code_paths: List[str],
+    markdown_paths: List[str],
+    state: ChallengeState,
+) -> List[str]:
+    """Decide which files may be used, best first.
+
+    - Daily Challenge: code files AND markdown lessons are both allowed, since
+      learning repos often keep their code inside the lessons.
+    - Normal challenge: code files if the repo has any; markdown lessons only
+      if it has no code files at all.
+    """
+    markdown_paths = _readme_first(markdown_paths)
+    if state.get("pick_index") is not None:
+        candidates = code_paths + markdown_paths
+    elif code_paths:
+        candidates = code_paths
+    else:
+        candidates = markdown_paths
+    return _choose_daily_candidate(candidates, state)
+
+
+def _set_target_and_backups(state: ChallengeState, ordered_paths: List[str]) -> None:
+    """First path = the file to use. The next few = backups, tried in order
+    by node_fetch_files if the first one turns out to have no usable code."""
+    state["target_paths"] = ordered_paths[:1]
+    state["fallback_paths"] = ordered_paths[1:_MAX_FILE_ATTEMPTS]
+
+
 async def node_select_files(state: ChallengeState, github: GitHubMCP) -> ChallengeState:
     if state.get("error"):
         return state
 
     requested = _normalize_requested_paths(state.get("requested_paths") or [], max_files=1)
     if requested:
+        # The student named an exact file, so no backups - use that or fail.
         state["target_paths"] = requested
+        state["fallback_paths"] = []
         return state
+
+    is_daily = state.get("pick_index") is not None
+    language = state.get("language", "python")
 
     # 1) get_repository_tree
     try:
@@ -295,32 +538,44 @@ async def node_select_files(state: ChallengeState, github: GitHubMCP) -> Challen
                 "repo": state["repo"],
                 "recursive": True,
                 "path_filter": "",
-                "tree_sha": state.get("ref", "main"),
+                **_ref_argument(state, "tree_sha"),
             }
         )
-        picked = _pick_paths_from_tree(tree, state.get("language", "python"), max_files=1)
-        if picked:
-            state["target_paths"] = picked
+        code_paths = _pick_paths_from_tree(tree, language)
+        markdown_paths = _pick_paths_from_tree(tree, language, extensions=MARKDOWN_EXTENSIONS)
+        ordered = _order_candidates(code_paths, markdown_paths, state)
+        if ordered:
+            _set_target_and_backups(state, ordered)
             return state
     except Exception:
         pass
 
     # 2) Some hosted MCP configurations expose directory listing but not tree traversal.
     try:
-        picked = await _pick_paths_from_directory_listing(state, github, max_files=1)
-        if picked:
-            state["target_paths"] = picked
+        # The daily challenge needs to see many files to rotate through them.
+        if is_daily:
+            listing_limit = 80
+        else:
+            listing_limit = 20
+        listed = await _pick_paths_from_directory_listing(
+            state, github, max_files=listing_limit, extra_exts=MARKDOWN_EXTENSIONS
+        )
+        code_paths = [path for path in listed if not _is_markdown_path(path)]
+        markdown_paths = [path for path in listed if _is_markdown_path(path)]
+        ordered = _order_candidates(code_paths, markdown_paths, state)
+        if ordered:
+            _set_target_and_backups(state, ordered)
             return state
     except Exception:
         pass
 
-    # 3) search_code 兜底（用 GitHub 代码搜索语法）
+    # 3) Last resort: GitHub code search.
     try:
         tool = github.tool("search_code")
         lang = state.get("language", "python").lower()
         query = f"repo:{state['owner']}/{state['repo']} language:{lang}"
         res = await tool.ainvoke({"query": query, "perPage": 5, "page": 1})
-        # 常见：{"items":[{"path":"..."}]}
+        # Usual shape: {"items": [{"path": "..."}]}
         paths: List[str] = []
         decoded = _extract_json_from_mcp_payload(res)
         if isinstance(decoded, dict):
@@ -329,15 +584,96 @@ async def node_select_files(state: ChallengeState, github: GitHubMCP) -> Challen
                 for it in items:
                     if isinstance(it, dict) and it.get("path"):
                         paths.append(it["path"])
+        paths = _choose_daily_candidate(paths, state)
         if paths:
-            state["target_paths"] = paths[:1]
+            _set_target_and_backups(state, paths)
             return state
     except Exception as e:
         state["error"] = f"Failed to select files: {e}"
         return state
 
-    state["error"] = "No suitable code files found in the repository."
+    state["error"] = "No suitable code files or code examples found in the repository."
     return state
+
+
+def _text_blocks(res: Any) -> List[str]:
+    """Flatten a get_file_contents result into a list of plain strings.
+
+    The MCP adapter returns a LIST of blocks like {"type": "text", "text": ...}.
+    Older/other versions might return a plain string or a dict, so those are
+    handled too.
+    """
+    blocks: List[str] = []
+    if isinstance(res, str):
+        blocks.append(res)
+    elif isinstance(res, (list, tuple)):
+        for item in res:
+            if isinstance(item, str):
+                blocks.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                blocks.append(item["text"])
+            else:
+                decoded = _extract_text_from_file_payload(item)
+                if decoded is not None:
+                    blocks.append(decoded)
+    else:
+        decoded = _extract_text_from_file_payload(res)
+        if decoded is not None:
+            blocks.append(decoded)
+    return blocks
+
+
+def _file_text_from_mcp_result(res: Any, path: str) -> tuple[str | None, str | None]:
+    """Pull the REAL file contents out of GitHub's reply.
+
+    Returns (file_text, None) on success, or (None, friendly_error) on failure.
+
+    Why this exists: GitHub's get_file_contents replies with TWO blocks:
+      1. a receipt:  "successfully downloaded text file (SHA: ...)"
+      2. the actual file contents
+    The old code just took the first block, so challenges were built from
+    the receipt instead of the code. GitHub also sometimes replies with an
+    error message or a folder listing as normal text instead of failing, and
+    the old code turned those into challenges too.
+    """
+    blocks = _text_blocks(res)
+
+    # 1) GitHub said it couldn't find the file -> stop with a clear message.
+    for block in blocks:
+        lowered = block.lower()
+        if "failed to get file contents" in lowered or "does not exist in the repository" in lowered:
+            return None, (
+                f"Could not read file: {path}. GitHub couldn't find it. "
+                "Check the branch name (some repos use 'master' instead of 'main') "
+                "and that the path is a file inside the repo, "
+                "e.g. '01_Day_Introduction/helloworld.py' (don't include the repo name)."
+            )
+
+    # 2) Drop the receipt line(s) - they're not part of the file.
+    real_blocks = [
+        block for block in blocks
+        if not block.strip().lower().startswith("successfully downloaded")
+    ]
+    if not real_blocks:
+        return None, (
+            f"Could not read file: {path}. GitHub replied, but without the file's contents."
+        )
+
+    file_text = real_blocks[-1]
+
+    # 3) A folder comes back as a JSON list of its entries, not as code.
+    stripped = file_text.strip()
+    if stripped.startswith("["):
+        try:
+            if isinstance(json.loads(stripped), list):
+                return None, (
+                    f"Could not read file: {path}. That's a folder, not a file. "
+                    "Pick a file inside it (e.g. one ending in .py), or leave Target file empty."
+                )
+        except Exception:
+            pass
+
+    return file_text, None
 
 
 async def node_fetch_files(state: ChallengeState, github: GitHubMCP) -> ChallengeState:
@@ -349,31 +685,59 @@ async def node_fetch_files(state: ChallengeState, github: GitHubMCP) -> Challeng
     except Exception as e:
         state["error"] = f"Failed to initialize file content tool: {e}"
         return state
-    files: Dict[str, str] = {}
 
-    for path in state.get("target_paths", []):
+    language = _state_language(state)
+
+    # Today's/first file, then the backups picked by node_select_files.
+    attempts = list(state.get("target_paths", [])[:1]) + list(state.get("fallback_paths") or [])
+    last_problem = "No file was selected from the repository."
+
+    for path in attempts:
         try:
             res = await tool.ainvoke(
                 {
                     "owner": state["owner"],
                     "repo": state["repo"],
                     "path": path,
-                    "ref": state.get("ref", "main"),
+                    **_ref_argument(state, "ref"),
                 }
             )
         except Exception as e:
-            state["error"] = f"Failed to fetch file '{path}': {e}"
-            return state
-        content = _extract_text_from_file_payload(res[1])
+            last_problem = f"Failed to fetch file '{path}': {e}"
+            continue
+
+        content, problem = _file_text_from_mcp_result(res, path)
+        if problem is not None:
+            last_problem = problem
+            continue
         if content is None:
-            state["error"] = (
+            last_problem = (
                 f"Could not read file: {path}. "
                 f"Unexpected get_file_contents payload: {_payload_shape(res)}"
             )
-            return state
-        files[path] = content
+            continue
 
-    state["files"] = files
+        if _is_markdown_path(path):
+            # A lesson, not a code file: use one of the code examples inside it.
+            examples = _extract_code_blocks(content, language)
+            if not examples:
+                last_problem = (
+                    f"Could not read file: {path}. It has no {language} code examples "
+                    f"of {_MIN_EXAMPLE_LINES}-{_MAX_EXAMPLE_LINES} lines to make a challenge from."
+                )
+                continue
+            example_index = _pick_code_block_index(examples, state.get("pick_index"))
+            # This label is what the student sees as the file name.
+            label = f"{path} (code example {example_index + 1})"
+            state["target_paths"] = [label]
+            state["files"] = {label: examples[example_index]}
+            return state
+
+        state["target_paths"] = [path]
+        state["files"] = {path: content}
+        return state
+
+    state["error"] = last_problem
     return state
 
 
@@ -470,9 +834,14 @@ def _build_transform_prompt(state: ChallengeState) -> str:
     task_type = state.get("task_type", "rewrite")
     files = state.get("files", {})
 
+    # The AI's instructions. Everything here is aimed at BEGINNERS: pick code
+    # that does one clear thing, and never make it harder to read.
     parts = [
-        "You are a senior, research-level software engineering mentor.",
-        "Pick one key range from the ORIGINAL source file using 1-based inclusive line numbers.",
+        "You are a friendly tutor making a short practice exercise for someone who is new to programming.",
+        "Pick one small piece of the ORIGINAL source file that a beginner could understand.",
+        "Prefer code that does one clear thing: a loop, an if/else, a function call, or a calculation.",
+        "Avoid picking blank lines, comment-only lines, import lines, or long text strings.",
+        "Use 1-based inclusive line numbers.",
         "Line numbers must reference the original code shown below.",
     ]
 
@@ -482,7 +851,9 @@ def _build_transform_prompt(state: ChallengeState) -> str:
             "Task type: rewrite (code comprehension)",
             "Goals:",
             "1) Select exactly one key code snippet (3-8 lines).",
-            "2) Rewrite only that snippet with equivalent semantics.",
+            "2) Rewrite only that snippet so it behaves exactly the same.",
+            "   Keep it as easy to read as the original, or easier: clear variable names,",
+            "   simple steps, no clever tricks, and nothing more advanced than the original uses.",
             "3) Return start_line/end_line for the selected original range and rewritten_snippet.",
             "",
             "Output format:",
@@ -495,17 +866,24 @@ def _build_transform_prompt(state: ChallengeState) -> str:
             "Task type: blank_fill (logic completion)",
             "Goals:",
             "1) Select exactly one key code snippet (1-5 lines) to blank out.",
+            "   Choose lines a beginner could work out from the code around them.",
             "2) Return start_line/end_line for that range.",
+            "3) Write a hint: ONE short sentence (under 20 words) in plain English",
+            "   saying WHAT the missing lines should do, so the student knows what to write.",
+            "   Do NOT put any code, function names, or the exact answer in the hint.",
+            "   (Example of the STYLE only - write your own for this code:",
+            '    good: "Add up all the numbers in the list and show the total."',
+            '    bad:  "Use sum(numbers) and print it.")',
             "",
             "Output format:",
-            "- Return one JSON object matching ChallengeArtifact.",
-            '- Keys: {"start_line": int, "end_line": int}',
+            "- Return one JSON object matching BlankFillArtifact.",
+            '- Keys: {"start_line": int, "end_line": int, "hint": str}',
         ]
 
     parts += [
         "",
         f"Language: {lang}",
-        f"Repository: {state['owner']}/{state['repo']} @ {state.get('ref', 'main')}",
+        f"Repository: {state['owner']}/{state['repo']} @ {state.get('ref') or 'default branch'}",
         "",
         "Original code (with line numbers):",
     ]
@@ -569,14 +947,32 @@ def _annotate_blank_fill_file(
 
 
 def _default_student_instructions(task_type: str) -> str:
+    """The "Brief" the student sees on the Solve page.
+
+    This is fixed text, NOT written by the AI - edit it here to change what
+    every challenge says. It's shown as plain text, so use normal line
+    breaks (\\n) rather than markdown like **bold**.
+    """
     if task_type == "blank_fill":
         return (
-            "Complete the core logic in the `BLANK`-marked region and remove placeholder markers. "
-            "After completion, ensure correct semantics, sound edge-case handling, and coding style consistent with context."
+            "Fill in the missing code.\n\n"
+            "Some lines were taken out of the code. The gap is marked \"Missing code\". "
+            "Write the code that should go there so the program works again.\n\n"
+            "Tips:\n"
+            "1. Read the code just above and below the blank to see what it needs to do.\n"
+            "2. Type only the missing lines in the answer box.\n"
+            "3. Keep the same indentation (the spaces at the start of each line) "
+            "as the code around it."
         )
     return (
-        "Read the code snippet marked with `EXPLAIN_TARGET_START/END` and explain its semantics, key control flow, "
-        "and the design intent behind this implementation."
+        "Explain this code in your own words.\n\n"
+        "The part to explain is highlighted in the code, under the "
+        "\"Explain this part\" label.\n\n"
+        "Try to answer:\n"
+        "1. What does this code do?\n"
+        "2. How does it work, step by step?\n"
+        "3. Why might someone write it this way?\n\n"
+        "Everyday words are fine. You don't need technical terms."
     )
 
 
@@ -604,14 +1000,14 @@ def _build_rewrite_payload(state: ChallengeState, artifact: ExplainArtifact) -> 
 
     return {
         "task_type": "rewrite",
-        "title": f"Code Comprehension Challenge: {path}",
+        "title": f"Explain the code: {path}",
         "language": language,
         "student_instructions_md": _default_student_instructions("rewrite"),
         "files": {path: changed_file},
         "edits": [
             {
                 "type": "comment_rewrite",
-                "description": "Explain the semantics and design intent of the snippet marked with EXPLAIN_TARGET.",
+                "description": "Explain what the highlighted code does and how it works.",
                 "location_hint": location_hint,
                 "start_line": start_line,
                 "end_line": end_line,
@@ -626,7 +1022,68 @@ def _build_rewrite_payload(state: ChallengeState, artifact: ExplainArtifact) -> 
     }
 
 
-def _build_blank_fill_payload(state: ChallengeState, artifact: ChallengeArtifact) -> Dict[str, Any]:
+def _split_code_and_comment(line: str, comment_prefix: str) -> tuple[str, str]:
+    """Split 'print(1)  # one' into ('print(1)', 'one'). Simple on purpose:
+    it doesn't understand comment signs inside strings, which is fine for hints."""
+    index = line.find(comment_prefix)
+    if index < 0:
+        return line.strip(), ""
+    return line[:index].strip(), line[index + len(comment_prefix):].strip()
+
+
+def _make_blank_hint(
+    ai_hint: str,
+    removed_lines: List[str],
+    lines_before: List[str],
+    comment_prefix: str,
+) -> str:
+    """The hint shown next to the "Missing code" gap.
+
+    Tries, in order:
+      1. The AI's hint - unless it gives the answer away (contains one of
+         the removed lines of code) or is too long to be a hint.
+      2. The comments that were on the removed lines, e.g. "Int, Float".
+      3. A comment line just above the gap, e.g. "# Checking data types".
+      4. A general nudge.
+    """
+    hint = " ".join((ai_hint or "").split())  # tidy up extra spaces/newlines
+
+    if hint:
+        for line in removed_lines:
+            code_part, _ = _split_code_and_comment(line, comment_prefix)
+            if len(code_part) >= 4 and code_part in hint:
+                hint = ""  # the AI leaked the answer - don't use it
+                break
+    if len(hint) > 200:
+        hint = ""
+    if hint:
+        return hint
+
+    comments: List[str] = []
+    for line in removed_lines:
+        _, comment = _split_code_and_comment(line, comment_prefix)
+        if comment and comment not in comments:
+            comments.append(comment)
+    if comments:
+        return "The missing lines are about: " + ", ".join(comments[:6]) + "."
+
+    # Look a few lines up for a comment, but stop at the first line of real
+    # code - a comment further up probably describes something else.
+    for line in reversed(lines_before[-4:]):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith(comment_prefix):
+            comment = stripped[len(comment_prefix):].strip()
+            if comment:
+                return f'Look at the comment just above the gap: "{comment}".'
+        else:
+            break
+
+    return "Read the code just before the gap. The missing lines carry on from it."
+
+
+def _build_blank_fill_payload(state: ChallengeState, artifact: BlankFillArtifact) -> Dict[str, Any]:
     path, original_content = _target_file_content(state)
     start_line, end_line = _normalize_line_range(
         total_lines=len(original_content.splitlines()),
@@ -638,6 +1095,14 @@ def _build_blank_fill_payload(state: ChallengeState, artifact: ChallengeArtifact
     language = _state_language(state)
     blank_id = "blank_1"
     comment_prefix = _comment_prefix_for_language(language)
+
+    original_lines = original_content.splitlines()
+    hint = _make_blank_hint(
+        getattr(artifact, "hint", ""),
+        removed_lines=original_lines[start_line - 1 : end_line],
+        lines_before=original_lines[: start_line - 1],
+        comment_prefix=comment_prefix,
+    )
     changed_file = _annotate_blank_fill_file(
         original_content=original_content,
         start_line=start_line,
@@ -649,14 +1114,14 @@ def _build_blank_fill_payload(state: ChallengeState, artifact: ChallengeArtifact
 
     return {
         "task_type": "blank_fill",
-        "title": f"Logic Completion Challenge: {path}",
+        "title": f"Fill in the missing code: {path}",
         "language": language,
-        "student_instructions_md": _default_student_instructions("blank_fill"),
+        "student_instructions_md": _default_student_instructions("blank_fill") + f"\n\nHint: {hint}",
         "files": {path: changed_file},
         "edits": [
             {
                 "type": "blank_logic",
-                "description": "Complete the core logic for the snippet marked with BLANK.",
+                "description": "Write the missing code where the BLANK marker is.",
                 "location_hint": location_hint,
                 "start_line": start_line,
                 "end_line": end_line,
@@ -666,8 +1131,9 @@ def _build_blank_fill_payload(state: ChallengeState, artifact: ChallengeArtifact
             {
                 "blank_id": blank_id,
                 "file_path": path,
-                "hint": "Complete the BLANK-marked region and remove placeholder markers.",
-                "expected_behavior": "After completion, the code should express the full intended business logic.",
+                # Shown in the "Missing code" gap on the Solve page (code-view.js).
+                "hint": hint,
+                "expected_behavior": "Once filled in, the program should work the same as the original.",
                 "start_line": start_line,
                 "end_line": end_line,
             }
@@ -692,8 +1158,8 @@ async def node_generate_challenge(state: ChallengeState) -> ChallengeState:
             artifact: ExplainArtifact = await llm.ainvoke(prompt)
             state["challenge"] = _build_rewrite_payload(state, artifact)
         elif task_type == "blank_fill":
-            llm = build_chat_model(temperature=0.2).with_structured_output(ChallengeArtifact)
-            artifact: ChallengeArtifact = await llm.ainvoke(prompt)
+            llm = build_chat_model(temperature=0.2).with_structured_output(BlankFillArtifact)
+            artifact: BlankFillArtifact = await llm.ainvoke(prompt)
             state["challenge"] = _build_blank_fill_payload(state, artifact)
         else:
             state["error"] = "task_type must be one of: rewrite, blank_fill"

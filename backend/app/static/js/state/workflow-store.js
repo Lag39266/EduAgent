@@ -5,7 +5,9 @@ function emptyState() {
     sessionId: "",
     challenge: null,
     answerDraft: { explanation: "", completionCode: "" },
-    evaluation: null
+    evaluation: null,
+    progress: null,
+    newBadges: []
   };
 }
 
@@ -55,10 +57,10 @@ export function saveAnswerDraft(answerDraft) {
   return write({ ...current, answerDraft: { ...current.answerDraft, ...answerDraft } });
 }
 
-export function saveEvaluation(sessionId, evaluation) {
+export function saveEvaluation(sessionId, evaluation, progress = null, newBadges = []) {
   const current = read();
   const base = current.sessionId === sessionId ? current : emptyState();
-  return write({ ...base, sessionId, evaluation });
+  return write({ ...base, sessionId, evaluation, progress, newBadges });
 }
 
 export function clearWorkflow() {

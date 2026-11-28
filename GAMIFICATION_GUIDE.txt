@@ -1,0 +1,104 @@
+EDUAGENT GAMIFICATION - PLAIN-LANGUAGE MAP
+============================================
+
+This explains how the XP/level/streak/badge/leaderboard/daily-bonus/profile
+feature is put together, so you can find what to edit without re-reading
+every file first.
+
+
+BACKEND: 4 FILES, EACH WITH ONE JOB
+--------------------------------------
+backend/app/services/models.py
+    WHAT the data looks like. Just table definitions, no logic.
+
+backend/app/services/gamification.py
+    ALL the rules live here: XP math, levels, streaks, badges, the
+    leaderboard, and saving/loading a student's progress. If you're trying
+    to understand or change a RULE, this is the only file you need.
+
+backend/app/services/repository.py
+    Saving/loading challenges and submissions. Nothing about XP, streaks,
+    or badges lives here anymore - that used to be split across this file
+    and gamification.py, and has now been merged into gamification.py so
+    there's one less file to jump between.
+
+backend/app/main.py
+    The actual web server. Turns a browser request into a function call
+    (mostly into gamification.py or repository.py) and turns the result
+    back into a JSON response. Has its own map comment at the top of the
+    file listing every page and every API route.
+
+
+QUICK "I WANT TO CHANGE..." TABLE
+--------------------------------------
+How much XP a score is worth      -> gamification.py, xp_for_score()
+How many XP per level             -> gamification.py, XP_PER_LEVEL
+The daily bonus amount            -> gamification.py, DAILY_BONUS_XP
+Streak rules (grow/reset logic)   -> gamification.py, update_streak()
+Add a new badge                   -> gamification.py: add to BADGE_DEFINITIONS
+                                      and add the if-check in check_new_badges()
+                                      -- then also add the same entry to
+                                      static/js/domain/badges.js so the
+                                      Profile page can show it locked/earned
+Leaderboard size / what it shows  -> gamification.py, get_leaderboard()
+Daily challenge languages/repos   -> services/daily.py, DAILY_REPOS (has its own map at the top)
+Code taken from markdown lessons  -> graphs/challenge_graph.py, the "Code inside markdown
+                                      lessons" section (_extract_code_blocks)
+Add/remove/reorder nav links      -> static/js/ui/nav.js, NAV_LINKS
+Change how a page looks           -> static/styles.css
+Change what a page shows/does     -> static/js/pages/<page-name>.js
+Add a brand new backend route     -> main.py (see the map comment at its top)
+
+
+ONE FULL REQUEST, START TO FINISH (a student submits an answer)
+--------------------------------------
+1. solve.js sends the answer to POST /api/challenges/{id}/submit
+2. main.py's submit() grades it with the LLM, gets a score
+3. main.py calls gamification.apply_submission_rewards(student_id, score)
+4. That one function does ALL of this, in order:
+     - adds XP for the score
+     - adds the daily bonus, if this is the first submission today
+     - recalculates level from the new total XP
+     - recalculates the streak
+     - checks for any newly-earned badges
+     - saves everything to the StudentProgress table
+5. main.py saves the submission itself (via repository.py) and replies
+6. solve.js sends the student to /review, which shows the score plus the
+   new progress/badges (the card-drawing code is in js/ui/report.js)
+
+If you ever want to change what happens right after a submission, step 4
+(apply_submission_rewards, in gamification.py) is where to look.
+
+
+FRONTEND: ONE .HTML + ONE .JS PER PAGE
+--------------------------------------
+/create      -> index.html        + js/pages/create.js
+/solve       -> solve.html        + js/pages/solve.js
+/review      -> review.html       + js/pages/review.js
+/leaderboard -> leaderboard.html  + js/pages/leaderboard.js
+/daily       -> daily.html        + js/pages/daily.js
+/profile     -> profile.html      + js/pages/profile.js
+
+Shared files used by more than one page:
+  js/domain/student.js    - the student's random ID (saved in localStorage)
+  js/domain/badges.js     - the full badge list (for showing locked ones)
+  js/api/challenges.js    - every fetch() call to the backend, in one place
+  js/state/workflow-store.js - remembers the current challenge/answer as
+                               you move from create -> solve -> review
+  js/ui/nav.js            - the top nav bar on every page
+  js/ui/report.js         - draws the score card + progress card on /review
+  js/ui/common.js         - small shared helpers (icons, toasts, etc.)
+
+Why so many small files? This is a plain multi-page site, not a React/Vue
+app, so each page genuinely needs its own small script - that part isn't
+something to simplify away, since merging pages together would make things
+harder to find, not easier. The backend WAS simplified (see above):
+gamification logic used to be split across two files and now lives in one.
+
+
+IF SOMETHING STILL ISN'T CLEAR
+--------------------------------------
+Every function in gamification.py has a short comment explaining what it
+does and why. Start there, then open main.py's top comment to see which
+route calls it. If a comment is missing somewhere or this guide is wrong
+about something, that's worth fixing - ask and it'll get corrected.

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f6f8" />
+    <meta
+      name="description"
+      content="Your EduAgent level, streak, badges, and submission history."
+    />
+    <title>Profile · EduAgent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/duotone/style.css"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="profile-page">
+    <a class="skip-link" href="#mainContent">Skip to content</a>
+    <header class="topbar" aria-label="EduAgent" data-page-motion>
+      <span class="brand" aria-label="EduAgent"
+        ><span class="brand-mark"
+          ><i class="ph-duotone ph-book-open-text"></i></span
+        ><span class="brand-copy"
+          ><span class="brand-name">EduAgent</span
+          ><small>Learning atelier</small></span
+        ></span
+      >
+      <div class="system-status">
+        <span class="status-dot"></span><span>AI ready</span>
+      </div>
+    </header>
+
+    <div id="pageNav" class="page-nav-mount"></div>
+
+    <main id="mainContent" class="app-shell page-shell">
+      <section class="workflow-shell" aria-labelledby="profileTitle">
+        <div class="workflow-intro" data-page-motion>
+          <div>
+            <span class="section-kicker">Profile</span>
+            <h1 id="profileTitle">Your progress, all in one place.</h1>
+          </div>
+          <p>Level, streak, badges, and your past submissions.</p>
+        </div>
+
+        <div id="profileLoading" class="page-loading">
+          <span class="spinner-dark"></span>
+          <p>Loading profile…</p>
+        </div>
+
+        <div id="profileContent" class="workspace-content hidden">
+          <section class="workspace-card" aria-labelledby="profileStatsTitle">
+            <div class="card-heading">
+              <div class="heading-icon"><i class="ph-duotone ph-user-circle"></i></div>
+              <div>
+                <span class="step-label">You</span>
+                <h2 id="profileStatsTitle">Stats</h2>
+                <p>Your display name is only shown on the leaderboard.</p>
+              </div>
+            </div>
+            <form id="displayNameForm" class="field field-wide" style="max-width: 360px;">
+              <label for="displayNameInput">Display name</label>
+              <div class="input-shell">
+                <i class="ph ph-user"></i
+                ><input
+                  id="displayNameInput"
+                  autocomplete="off"
+                  maxlength="40"
+                  placeholder="How you'll appear on the leaderboard"
+                />
+                <button id="btnSaveName" class="input-action" type="submit" aria-label="Save name">
+                  <i class="ph ph-check"></i>
+                </button>
+              </div>
+            </form>
+            <!-- Level progress bar, drawn by js/ui/level-progress.js -->
+            <div id="profileLevelProgress"></div>
+            <div class="report-meta" id="profilePills"></div>
+          </section>
+
+          <section class="progress-card" aria-labelledby="badgesTitle">
+            <h3 id="badgesTitle"><i class="ph-duotone ph-medal"></i> Badges</h3>
+            <ul id="badgeGrid" class="badge-grid"></ul>
+          </section>
+
+          <section class="suggestions-card" aria-labelledby="historyTitle">
+            <h3 id="historyTitle"><i class="ph-duotone ph-clock-counter-clockwise"></i> Submission history</h3>
+            <ol id="historyList" class="history-list"></ol>
+            <p id="historyEmpty" class="score-note hidden" style="max-width: none; text-align: left;">
+              No submissions yet. Build and solve a challenge to see it here.
+            </p>
+          </section>
+        </div>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <span class="brand footer-brand"
+        ><span class="brand-mark"
+          ><i class="ph-duotone ph-book-open-text"></i></span
+        ><span class="brand-name">EduAgent</span></span
+      >
+      <p>Real code. Clear understanding.</p>
+      <a href="#mainContent" class="back-top" aria-label="Back to top"
+        ><i class="ph ph-arrow-up"></i
+      ></a>
+    </footer>
+    <script type="module" src="/static/js/pages/profile.js"></script>
+  </body>
+</html>

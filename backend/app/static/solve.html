@@ -41,6 +41,8 @@
       </div>
     </header>
 
+    <div id="pageNav" class="page-nav-mount"></div>
+
     <main id="mainContent" class="app-shell page-shell">
       <section class="workflow-shell" aria-labelledby="workspaceTitle">
         <div class="workflow-intro" data-page-motion>
@@ -48,7 +50,7 @@
             <span class="section-kicker">Step 2 · Solve</span>
             <h1 id="workspaceTitle">Solve with context.</h1>
           </div>
-          <p>Read the source, then explain or complete the key logic.</p>
+          <p>Read the code, then explain it or fill in what's missing.</p>
         </div>
         <div id="workspaceLoading" class="page-loading">
           <span class="spinner-dark"></span>
@@ -101,8 +103,8 @@
                 <span class="step-label">Workspace</span>
                 <h2 id="answerTitle">Your response</h2>
                 <p>
-                  Work from the repository context and submit when your
-                  reasoning is clear.
+                  Read the code on the left, write your answer on the right,
+                  then click Get feedback.
                 </p>
               </div>
               <div class="session-row">
@@ -134,13 +136,15 @@
                     ><i class="ph ph-lock"></i> Read only</span
                   >
                 </div>
-                <textarea
+                <!-- Filled in by js/ui/code-view.js: line numbers, the
+                     highlighted part, and the "Missing code" gap. -->
+                <div
                   id="codeViewer"
-                  class="code readonly"
-                  spellcheck="false"
-                  readonly
+                  class="code readonly code-view"
+                  role="region"
                   aria-label="Challenge code"
-                ></textarea>
+                  tabindex="0"
+                ></div>
                 <div class="editor-caption">
                   <span id="sourceLineCount">0 lines</span
                   ><span>Challenge source</span>
@@ -151,7 +155,7 @@
                   <div class="answer-heading">
                     <div>
                       <span>Your response</span>
-                      <h3>Explain the intent</h3>
+                      <h3>Explain the code</h3>
                     </div>
                     <span class="answer-mode"
                       ><i class="ph ph-chats-circle"></i> Explain</span
@@ -163,12 +167,12 @@
                       class="explain"
                       rows="8"
                       aria-label="Code explanation"
-                      placeholder="Explain the semantics, control flow, and design intent…"
+                      placeholder="In your own words: what does this code do, and how does it work?"
                     ></textarea>
                     <div class="composer-footer">
                       <span
-                        ><i class="ph ph-info"></i> Make your reasoning
-                        clear</span
+                        ><i class="ph ph-info"></i> Everyday words are
+                        fine</span
                       ><span id="explanationCount">0 chars</span>
                     </div>
                   </div>
@@ -177,7 +181,7 @@
                   <div class="answer-heading">
                     <div>
                       <span>Your response</span>
-                      <h3>Complete the logic</h3>
+                      <h3>Fill in the missing code</h3>
                     </div>
                     <span class="answer-mode"
                       ><i class="ph ph-brackets-curly"></i> Complete</span
@@ -190,12 +194,12 @@
                       rows="9"
                       spellcheck="false"
                       aria-label="Code completion"
-                      placeholder="Enter the complete replacement for the BLANK region…"
+                      placeholder="Type the missing code here…"
                     ></textarea>
                     <div class="composer-footer">
                       <span
-                        ><i class="ph ph-scan"></i> Preserve logic and
-                        indentation</span
+                        ><i class="ph ph-scan"></i> Keep the same
+                        indentation as the code around it</span
                       ><span id="completionCount">0 lines</span>
                     </div>
                   </div>

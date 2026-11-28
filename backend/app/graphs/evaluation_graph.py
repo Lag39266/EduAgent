@@ -61,8 +61,11 @@ def _build_grade_prompt(state: EvalState) -> str:
     task_type = _challenge_task_type(ch)
     blanks = ch.get("blanks", [])
 
+    # The grader's instructions. Scoring stays fair, but the WRITTEN feedback
+    # is aimed at beginners: plain words, what went well first, small next steps.
     parts = [
-        "You are a strict but fair senior engineering mentor. Grade the student's submission.",
+        "You are a friendly, encouraging tutor for people who are new to programming.",
+        "Grade the student's submission fairly, then explain the result so a beginner can understand it.",
         "",
         "You will receive:",
         "1) The challenge description (including the blanks list)",
@@ -73,10 +76,22 @@ def _build_grade_prompt(state: EvalState) -> str:
         f"Current task type: {task_type}",
         "",
         "Scoring focus:",
-        "- rewrite: evaluate only the single key snippet marked by EXPLAIN_TARGET_START/END, emphasizing semantic understanding and equivalence reasoning",
-        "- blank_fill: focus on whether the single blank is fully completed (no BLANK markers should remain)",
-        "- for both tasks, assess explanation clarity, engineering rationale, and code quality",
-        "- suggested scoring dimensions: correctness, explanation quality, engineering communication",
+        "- rewrite: look only at the code between EXPLAIN_TARGET_START and EXPLAIN_TARGET_END.",
+        "  Give marks for understanding WHAT the code does and HOW it works.",
+        "  Everyday words are fine. Do NOT take marks off for missing technical terms.",
+        "- blank_fill: check that the blank was filled in with code that works (no BLANK markers should remain).",
+        "- for both tasks: getting it right matters most, then how clearly the student explained their thinking.",
+        "",
+        "How to write feedback_md (the student reads this):",
+        "- Use plain, simple English and short sentences.",
+        "- Start with what the student got right.",
+        "- Then explain the single most important thing to improve. A tiny code example is fine if it helps.",
+        "- If you must use a technical word, explain it in brackets the first time, e.g. 'loop (code that repeats)'.",
+        "- Keep it under about 120 words.",
+        "",
+        "How to write suggestions (shown to the student as 'Next steps'):",
+        "- Give 1 to 3 suggestions.",
+        "- Each one is a small, concrete thing a beginner could try next, in plain words.",
         "",
         "Output must conform to GradeArtifact (structured).",
         "",
@@ -147,35 +162,44 @@ async def node_llm_grade(state: EvalState) -> EvalState:
     unresolved_expected_ids = sorted(unresolved_blank_ids & expected_blank_ids)
     hard_fail_reasons: List[str] = []
 
+    # These automatic checks run AFTER the AI grades. If any fail, the score
+    # is capped at 59 and the reasons below are shown to the student in
+    # "Next steps" - so they're written as plain instructions.
     if task_type == "blank_fill":
         if missing_files:
             hard_fail_reasons.append(
-                f"缺少挑战文件提交: {', '.join(sorted(missing_files))}"
+                f"Your answer was missing this file: {', '.join(sorted(missing_files))}"
             )
         if empty_files:
             hard_fail_reasons.append(
-                f"存在空文件提交: {', '.join(sorted(empty_files))}"
+                f"This file was submitted empty: {', '.join(sorted(empty_files))}"
             )
         if unresolved_expected_ids:
             hard_fail_reasons.append(
-                f"仍残留未补全的 BLANK: {', '.join(unresolved_expected_ids)}"
+                "The blank still needs filling in. Replace the BLANK marker with your code."
             )
         elif any_blank_marker_left:
-            hard_fail_reasons.append("提交代码中仍包含 BLANK 标记。")
+            hard_fail_reasons.append(
+                "Your code still has a BLANK marker in it. Replace it with your code."
+            )
     else:
-        # rewrite 任务不要求补全，但仍不允许空提交。
+        # Explain tasks don't need code filled in, but they can't be empty.
         if missing_files:
             hard_fail_reasons.append(
-                f"缺少挑战文件提交: {', '.join(sorted(missing_files))}"
+                f"Your answer was missing this file: {', '.join(sorted(missing_files))}"
             )
         if empty_files:
             hard_fail_reasons.append(
-                f"存在空文件提交: {', '.join(sorted(empty_files))}"
+                f"This file was submitted empty: {', '.join(sorted(empty_files))}"
             )
         if any_blank_marker_left:
-            hard_fail_reasons.append("rewrite 任务不应新增 BLANK 标记。")
+            hard_fail_reasons.append(
+                "Explain tasks shouldn't contain a BLANK marker. Please remove it."
+            )
         if not explanation_md:
-            hard_fail_reasons.append("rewrite 任务必须提交关键片段解释。")
+            hard_fail_reasons.append(
+                "Write an explanation of the highlighted code before submitting."
+            )
 
     if len(hard_fail_reasons) > 0:
         data["passed_blanks"] = False
@@ -193,9 +217,9 @@ async def node_llm_grade(state: EvalState) -> EvalState:
         feedback = data.get("feedback_md", "")
         suffix = "\n".join(f"- {reason}" for reason in hard_fail_reasons)
         if feedback:
-            data["feedback_md"] = f"{feedback}\n\n[规则校验未通过]\n{suffix}"
+            data["feedback_md"] = f"{feedback}\n\nSomething to fix first:\n{suffix}"
         else:
-            data["feedback_md"] = f"[规则校验未通过]\n{suffix}"
+            data["feedback_md"] = f"Something to fix first:\n{suffix}"
 
     state["evaluation"] = data
     return state

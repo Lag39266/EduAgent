@@ -12,6 +12,18 @@ class ChallengeState(TypedDict, total=False):
     task_type: str
     requested_paths: List[str]
 
+    # Only set by the Daily Challenge (see services/daily.py). When
+    # pick_index is set, file selection picks ONE file by position instead of
+    # the first one found, so everyone gets the same file on the same day.
+    # candidate_filter is a regex that narrows which files are allowed
+    # (e.g. only files inside the "01_Day_..." to "30_Day_..." folders).
+    pick_index: Optional[int]
+    candidate_filter: Optional[str]
+
+    # Backup files to try, in order, if the first one picked has no usable
+    # code (e.g. a markdown lesson with no code examples in it).
+    fallback_paths: List[str]
+
     # from github
     target_paths: List[str]
     files: Dict[str, str]  # path -> content

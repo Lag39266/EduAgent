@@ -36,6 +36,22 @@ const evaluation = {
   ],
 };
 
+// The code viewer hides marker lines (EXPLAIN_TARGET_*, BLANK_*), so compare
+// against the file's lines with those markers removed.
+function visibleCodeLines(text) {
+  return String(text)
+    .replace(/\n$/, "")
+    .split("\n")
+    .filter(
+      (line) =>
+        !/^\s*(?:#|\/\/)\s*(EXPLAIN_TARGET_START|EXPLAIN_TARGET_END|BLANK_START|BLANK_END|BLANK):/.test(line),
+    );
+}
+
+async function viewerLines(page) {
+  return page.locator("#codeViewer .code-text").allTextContents();
+}
+
 async function preparePage(browser, width, options = {}) {
   const currentChallenge = options.challenge || challenge;
   const currentEvaluation = options.evaluation || evaluation;
@@ -179,12 +195,14 @@ async function checkJourney(browser) {
     await page.locator("#repoUrl").fill("github.com/owner/repository");
     await page.locator("#btnCreate").click();
     await page.waitForURL("**/solve?session_id=**");
-    assert.equal(
-      await page.locator("#codeViewer").inputValue(),
-      challenge.files["src/collections/pipeline.py"],
+    assert.deepEqual(
+      await viewerLines(page),
+      visibleCodeLines(challenge.files["src/collections/pipeline.py"]),
     );
-    assert.ok(
-      await page.locator("#codeViewer").evaluate((element) => element.readOnly),
+    // The viewer is a read-only display, not an editable box.
+    assert.equal(
+      await page.locator("#codeViewer").evaluate((element) => element.isContentEditable),
+      false,
     );
     await page
       .locator("#explanation")
@@ -299,15 +317,14 @@ async function checkCompletionJourney(browser) {
     await page
       .locator("#fileSelect")
       .selectOption("src/calculations/constants.py");
-    assert.equal(
-      await page.locator("#codeViewer").inputValue(),
-      "DEFAULT_TOTAL = 0\n",
-    );
+    assert.deepEqual(await viewerLines(page), ["DEFAULT_TOTAL = 0"]);
     await page.locator("#challengeFiles .ghost-btn").first().click();
-    assert.equal(
-      await page.locator("#codeViewer").inputValue(),
-      blankChallenge.files[filePath],
+    assert.deepEqual(
+      await viewerLines(page),
+      visibleCodeLines(blankChallenge.files[filePath]),
     );
+    // The BLANK markers are hidden and shown as one "Missing code" gap.
+    assert.equal(await page.locator("#codeViewer .is-gap").count(), 1);
     await page.locator("#btnSubmit").click();
     await page.locator("#submitLog[data-status='error']").waitFor();
     await page.locator("#completionCode").fill("return sum(values)");

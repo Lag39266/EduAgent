@@ -1,4 +1,4 @@
-import { countLines } from "../domain/challenge.js";
+import { missingLineCountFor, visibleLineCount } from "./code-view.js";
 import { byId, clearElement } from "./common.js";
 
 export function renderChallengeSummary(challenge, onViewFile) {
@@ -28,7 +28,9 @@ export function renderChallengeSummary(challenge, onViewFile) {
     filePath.textContent = path;
     const stats = document.createElement("span");
     stats.className = "file-stats";
-    stats.textContent = `${countLines(content)} lines / ${String(content).length} chars`;
+    // Count the lines a student would see in the original file (not the
+    // hidden marker lines), so this matches the code panel's caption.
+    stats.textContent = `${visibleLineCount(content, missingLineCountFor(challenge, path))} lines`;
     summary.append(filePath, stats);
 
     const button = document.createElement("button");
